@@ -315,9 +315,20 @@ export class CentralController extends Emitter {
     if (ready.length) this.triggers.push({ type: 'link', subject: ready[0], text: `The route of ${list(ready)} was broken and a trusted path is available now.` });
   }
 
+  #isOverdue = (id) => this.records.get(id).missed > 0;
+
   /** A route that avoids relays with overdue heartbeats. */
   #findSteady(graph, id) {
-    return this.engine.find(graph, id, undefined, (edge) => this.records.get(edge.to).missed > 0);
+    return this.engine.find(graph, id, undefined, (edge) => this.#isOverdue(edge.to));
+  }
+
+  /** The better path that was passed over because of overdue relays, if there is one. */
+  #avoidedPath(graph, { id, cost, hops, algorithm }) {
+    const option = this.engine.find(graph, id);
+    const better = algorithm === 'bfs' ? option.hops < hops : option.cost < cost - 0.005;
+    if (!better) return null;
+    const relays = option.path.slice(1, -1).filter(this.#isOverdue).map((relay) => ({ id: relay, missed: this.records.get(relay).missed }));
+    return { path: option.path, cost: option.cost, hops: option.hops, relays };
   }
 
   #recalculate() {
@@ -369,6 +380,7 @@ export class CentralController extends Emitter {
         hops: best.hops,
         explored: best.explored,
         algorithm,
+        trusted: Boolean(steady),
       });
     }
 
@@ -417,7 +429,9 @@ export class CentralController extends Emitter {
   #applyChange(change, graph, { first, main, many }) {
     const record = this.records.get(change.id);
     if (!first) {
-      change.runnerUp = this.engine.runnerUp(graph, change.to);
+      // Compare like with like: a route chosen among trusted relays competes only with other trusted ones.
+      change.runnerUp = this.engine.runnerUp(graph, change.to, change.trusted ? (edge) => this.#isOverdue(edge.to) : undefined);
+      change.avoided = change.trusted ? this.#avoidedPath(graph, change) : null;
       if (change.from) this.routeChanges++;
     }
     change.why = first ? '' : whyThisRoute(change);

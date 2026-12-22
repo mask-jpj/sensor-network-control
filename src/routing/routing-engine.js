@@ -31,12 +31,12 @@ export class RoutingEngine {
     return { ...result, ...graph.measure(result.path), hops: result.path.length - 1, algorithm };
   }
 
-  /** The best route that differs from `path`: leave out each of its links in turn. */
-  runnerUp(graph, path, algorithm = this.config.routing.algorithm) {
+  /** The best route that differs from `path`: leave out each of its links in turn, and any that `skip` rejects. */
+  runnerUp(graph, path, skip = () => false, algorithm = this.config.routing.algorithm) {
     let best = null;
     for (let i = 0; i < path.length - 1; i++) {
       const [from, to] = [path[i], path[i + 1]];
-      const option = this.find(graph, path[0], algorithm, (edge) => edge.from === from && edge.to === to);
+      const option = this.find(graph, path[0], algorithm, (edge) => (edge.from === from && edge.to === to) || skip(edge));
       const better = algorithm === 'bfs' ? option?.hops < best?.hops : option?.cost < best?.cost;
       if (option && (!best || better)) best = option;
     }

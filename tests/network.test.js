@@ -100,6 +100,40 @@ test('Sensors behind a failed bridge are unreachable, not dead, and get no route
   equal(app.controller.partitions().length, 0);
 });
 
+test('Explanations never contradict the numbers they give', () => {
+  const costAfter = (text, pattern) => Number(text.match(pattern)?.[1] ?? NaN);
+  for (const algorithm of ['dijkstra', 'astar', 'bfs']) {
+    let skipped = 0;
+    for (let seed = 1; seed <= 4; seed++) {
+      const start = () => {
+        const app = new App({ seed, count: 20, preset: 'mixed' });
+        app.setAlgorithm(algorithm);
+        app.run(10);
+        return app;
+      };
+      // Two busy relays fail together, so one is only suspected when the other is given up.
+      const { controller } = start();
+      const [a, b, c] = sensors({ controller }).map((r) => r.id).sort((x, y) => controller.dependants(y).length - controller.dependants(x).length);
+      for (const pair of [[a, b], [a, c], [b, c]]) {
+        const app = start();
+        pair.forEach((id) => app.fail(id));
+        app.run(14);
+        for (const { id, why, hops, avoided, runnerUp } of app.controller.decisions.flatMap((d) => d.changes).filter((change) => change.why)) {
+          const context = `${algorithm}, seed ${seed}, ${pair} failed, ${id}: ${why}`;
+          const chosen = costAfter(why, /lowest total cost[^.]*?, (\d+\.\d\d)/);
+          ok(!(costAfter(why, /next best [^.]*?costs (\d+\.\d\d)/) < chosen), `the second best path is better than the best. ${context}`);
+          if (algorithm === 'bfs') ok(!(runnerUp?.hops < hops) || avoided, `a path with fewer hops is not mentioned. ${context}`);
+          if (!avoided) continue;
+          skipped++;
+          ok(algorithm === 'bfs' ? avoided.hops < hops : avoided.cost < chosen, `the skipped path is not better. ${context}`);
+          ok(avoided.relays.length > 0 && avoided.relays.every((relay) => relay.missed > 0 && why.includes(relay.id)), `the reason for skipping a path is missing. ${context}`);
+        }
+      }
+    }
+    ok(skipped > 0, `${algorithm}: no better path was ever skipped, so this checked nothing`);
+  }
+});
+
 test('Adding, removing and moving devices updates the topology', () => {
   const app = new App({ seed: 9 });
   app.setSensorCount(35);
