@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Tests</title>
+<body style="background:#0b1523;color:#e4ebf3;font:14px/1.6 'Segoe UI',sans-serif;padding:24px">
+<h1 style="font-size:18px">Tests</h1>
+<pre id="output">Running…</pre>
+<iframe id="app" title="The app under test" style="width:1280px;height:800px;border:0"></iframe>
+<script type="module">
+  import { runAll } from './harness.js';
+
+  // The engine tests are independent of each other, so each group gets its own thread.
+  const groups = ['routing', 'network', 'scenarios', 'stability&terrain=mixed,forest', 'stability&terrain=mountainous,urban', 'stability&terrain=open,agricultural'];
+  const inWorker = (group) =>
+    new Promise((resolve) => {
+      const worker = new Worker(`./worker.js?suite=${group}`, { type: 'module' });
+      worker.onmessage = ({ data }) => resolve({ group, ...data });
+      worker.onerror = (event) => resolve({ group, lines: [`FAIL  ${group}: ${event.message}`], failed: 1, total: 1 });
+    });
+  const inPage = async () => {
+    await import('./interface.test.js');
+    return { group: 'interface', ...(await runAll()) };
+  };
+  const results = await Promise.all([inPage(), ...groups.map(inWorker)]);
+  const failed = results.reduce((sum, r) => sum + r.failed, 0);
+  const total = results.reduce((sum, r) => sum + r.total, 0);
+  const report = [...results.flatMap((r) => [`== ${r.group}`, ...r.lines, '']), `${total - failed} of ${total} tests passed`].join('\n');
+  document.getElementById('output').textContent = report;
+  if (location.search.includes('report')) fetch('/report', { method: 'POST', body: JSON.stringify({ report, failed }) });
+</script>
+</body>
+</html>
